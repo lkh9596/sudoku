@@ -1,454 +1,429 @@
-let solutionBoard;
+const DIFFICULTIES = {
+    easy: { label: '쉬움', buttonClass: 'btn-success', removals: [34, 35], grade: 1 },
+    medium: { label: '보통', buttonClass: 'btn-warning', removals: [44, 45], grade: 1 },
+    hard: { label: '어려움', buttonClass: 'btn-danger', removals: [54, 55], grade: 2 },
+    expert: { label: '매우 어려움', buttonClass: 'btn-dark', removals: [54, 55], grade: 3 }
+};
+const STORAGE_KEY = 'sudoku-game';
+const GENERATION_BUDGET_MS = 2000;
+const ALL_DIGITS = 0x1ff;
+const BIT_COUNTS = new Uint8Array(512);
+for (let mask = 1; mask <= ALL_DIGITS; mask++) {
+    BIT_COUNTS[mask] = BIT_COUNTS[mask >> 1] + (mask & 1);
+}
+const ROW = Array.from({ length: 81 }, (_, i) => Math.floor(i / 9));
+const COL = Array.from({ length: 81 }, (_, i) => i % 9);
+const BOX = ROW.map((r, i) => Math.floor(r / 3) * 3 + Math.floor(COL[i] / 3));
+const UNITS = Array.from({ length: 27 }, (_, unit) =>
+    ROW.map((_, i) => i).filter(i =>
+        unit < 9 ? ROW[i] === unit : unit < 18 ? COL[i] === unit - 9 : BOX[i] === unit - 18
+    )
+);
+const PEERS = ROW.map((r, i) => Array.from(new Set([
+    ...UNITS[r], ...UNITS[9 + COL[i]], ...UNITS[18 + BOX[i]]
+])).filter(peer => peer !== i));
+let currentGame = null;
+let generating = false;
 
-function clearBoard(table) {
-    while (table.firstChild) {
-        table.removeChild(table.firstChild);
+function shuffle(array) {
+    for (let i = array.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [array[i], array[j]] = [array[j], array[i]];
     }
+    return array;
 }
 
-function generateSudoku(difficulty) {
-    let base = 3;
-    let side = base * base;
-    let board = Array.from({ length: side }, () => Array(side).fill(0));
+function digitForBit(bit) {
+    return 32 - Math.clz32(bit);
+}
 
-    function shuffle(array) {
-        for (let i = array.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [array[i], array[j]] = [array[j], array[i]];
+function createSearchState(board) {
+    const state = {
+        cells: board.flat(), empty: [],
+        rows: new Uint16Array(9), cols: new Uint16Array(9), boxes: new Uint16Array(9)
+    };
+    for (let i = 0; i < 81; i++) {
+        const value = state.cells[i];
+        if (value === 0) {
+            state.empty.push(i);
+            continue;
         }
-        return array;
+        const bit = 1 << (value - 1);
+        if ((state.rows[ROW[i]] | state.cols[COL[i]] | state.boxes[BOX[i]]) & bit) return null;
+        state.rows[ROW[i]] |= bit;
+        state.cols[COL[i]] |= bit;
+        state.boxes[BOX[i]] |= bit;
     }
+    return state;
+}
 
-    function isValid(board, row, col, num) {
-        for (let x = 0; x < side; x++) {
-            if (board[row][x] === num || board[x][col] === num || board[Math.floor(row / base) * base + Math.floor(x / base)][Math.floor(col / base) * base + x % base] === num) {
-                return false;
-            }
+// Both searches keep occupied digits in masks and share the same MRV selection.
+function findBestEmpty(state, depth) {
+    let position = depth;
+    let candidates = 0;
+    let minimum = 10;
+    for (let p = depth; p < state.empty.length; p++) {
+        const i = state.empty[p];
+        const mask = ALL_DIGITS & ~(state.rows[ROW[i]] | state.cols[COL[i]] | state.boxes[BOX[i]]);
+        const count = BIT_COUNTS[mask];
+        if (count < minimum) {
+            minimum = count;
+            position = p;
+            candidates = mask;
+            if (count <= 1) break;
         }
-        return true;
     }
+    return { position, candidates };
+}
 
-    function fillBoard(board) {
-        // Find empty cell with the fewest valid candidates (MRV)
-        let bestRow = -1, bestCol = -1;
-        let bestCandidates = null;
+function fillBoard(board) {
+    const state = createSearchState(board);
+    if (!state) return false;
 
-        for (let r = 0; r < side; r++) {
-            for (let c = 0; c < side; c++) {
-                if (board[r][c] !== 0) continue;
-
-                const candidates = [];
-                for (let num = 1; num <= side; num++) {
-                    if (isValid(board, r, c, num)) candidates.push(num);
-                }
-
-                // Dead end
-                if (candidates.length === 0) return false;
-
-                if (bestCandidates === null || candidates.length < bestCandidates.length) {
-                    bestCandidates = candidates;
-                    bestRow = r;
-                    bestCol = c;
-
-                    // Can't do better than 1
-                    if (bestCandidates.length === 1) break;
-                }
-            }
-            if (bestCandidates && bestCandidates.length === 1) break;
+    function search(depth) {
+        if (depth === state.empty.length) return true;
+        const { position, candidates } = findBestEmpty(state, depth);
+        const choices = [];
+        for (let mask = candidates; mask; mask &= mask - 1) choices.push(mask & -mask);
+        shuffle(choices);
+        [state.empty[depth], state.empty[position]] = [state.empty[position], state.empty[depth]];
+        const i = state.empty[depth];
+        for (const bit of choices) {
+            state.cells[i] = digitForBit(bit);
+            state.rows[ROW[i]] |= bit;
+            state.cols[COL[i]] |= bit;
+            state.boxes[BOX[i]] |= bit;
+            if (search(depth + 1)) return true;
+            state.rows[ROW[i]] ^= bit;
+            state.cols[COL[i]] ^= bit;
+            state.boxes[BOX[i]] ^= bit;
         }
-
-        // No empties => solved
-        if (bestCandidates === null) return true;
-
-        // Randomize to keep puzzles varied
-        shuffle(bestCandidates);
-
-        for (const num of bestCandidates) {
-            board[bestRow][bestCol] = num;
-            if (fillBoard(board)) return true;
-            board[bestRow][bestCol] = 0;
-        }
+        state.cells[i] = 0;
+        [state.empty[depth], state.empty[position]] = [state.empty[position], state.empty[depth]];
         return false;
     }
 
-    function countSolutions(board, limit = 2) {
-        // Find empty cell with the fewest candidates (MRV)
-        let bestRow = -1, bestCol = -1;
-        let bestCandidates = null;
-
-        for (let r = 0; r < side; r++) {
-            for (let c = 0; c < side; c++) {
-                if (board[r][c] !== 0) continue;
-
-                const candidates = [];
-                for (let num = 1; num <= side; num++) {
-                    if (isValid(board, r, c, num)) candidates.push(num);
-                }
-
-                // Dead end => no solution on this branch
-                if (candidates.length === 0) return 0;
-
-                if (bestCandidates === null || candidates.length < bestCandidates.length) {
-                    bestCandidates = candidates;
-                    bestRow = r;
-                    bestCol = c;
-                    if (bestCandidates.length === 1) break;
-                }
-            }
-            if (bestCandidates && bestCandidates.length === 1) break;
-        }
-
-        // No empties => found one full solution
-        if (bestCandidates === null) return 1;
-
-        shuffle(bestCandidates);
-
-        let count = 0;
-        for (const num of bestCandidates) {
-            board[bestRow][bestCol] = num;
-            count += countSolutions(board, limit);
-            board[bestRow][bestCol] = 0;
-
-            if (count >= limit) return count; // early exit
-        }
-        return count;
-    }
-    
-
-    function unfillBalancedUniqueSymmetric(board, cellsToRemove, opts = {}) {
-        const {
-            // Aesthetic balance constraints (avoid empty rows/cols/boxes)
-            minRowClues = 1,
-            minColClues = 1,
-            minBoxClues = 1,
-
-            // Optional “don’t let one box stay too dense” cap (purely aesthetic)
-            maxBoxClues = 9,
-
-            // Symmetry makes it look intentional (removes in pairs)
-            symmetric = true,
-
-            // Safeguards
-            maxPasses = 20,          // how many full passes over candidates
-            maxAttempts = 20000      // total removal attempts before giving up this run
-        } = opts;
-
-        function boxIndex(r, c) {
-            return Math.floor(r / base) * base + Math.floor(c / base);
-        }
-
-        // Count initial clues
-        const rowCount = Array(side).fill(0);
-        const colCount = Array(side).fill(0);
-        const boxCount = Array(side).fill(0);
-
-        for (let r = 0; r < side; r++) {
-            for (let c = 0; c < side; c++) {
-                if (board[r][c] !== 0) {
-                    rowCount[r]++;
-                    colCount[c]++;
-                    boxCount[boxIndex(r, c)]++;
-                }
-            }
-        }
-
-        // Candidate list: all filled cells (we will try to remove from densest areas first)
-        const cells = [];
-        for (let r = 0; r < side; r++) {
-            for (let c = 0; c < side; c++) {
-                if (board[r][c] !== 0) cells.push([r, c]);
-            }
-        }
-
-        // Shuffle once to avoid always same look
-        shuffle(cells);
-
-        // Helper to compute "density score" (higher score = better candidate to remove)
-        function scoreCell(r, c) {
-            const b = boxIndex(r, c);
-            return rowCount[r] + colCount[c] + boxCount[b];
-        }
-
-        // Pick cells in a way that prefers dense regions
-        function sortedCandidates() {
-            // Sort by score descending (dense first). Stable enough for small list.
-            return cells
-                .filter(([r, c]) => board[r][c] !== 0)
-                .sort((a, b) => scoreCell(b[0], b[1]) - scoreCell(a[0], a[1]));
-        }
-
-        function canRemoveSingle(r, c) {
-            const b = boxIndex(r, c);
-            if (rowCount[r] <= minRowClues) return false;
-            if (colCount[c] <= minColClues) return false;
-            if (boxCount[b] <= minBoxClues) return false;
-            return true;
-        }
-
-        function applyRemove(r, c) {
-            const b = boxIndex(r, c);
-            board[r][c] = 0;
-            rowCount[r]--;
-            colCount[c]--;
-            boxCount[b]--;
-        }
-
-        function revertRemove(r, c, val) {
-            const b = boxIndex(r, c);
-            board[r][c] = val;
-            rowCount[r]++;
-            colCount[c]++;
-            boxCount[b]++;
-        }
-
-        function passesAestheticCaps() {
-            // Only box cap here (row/col caps aren’t needed; min constraints already enforced)
-            for (let b = 0; b < side; b++) {
-                if (boxCount[b] > maxBoxClues) return false;
-            }
-            return true;
-        }
-
-        let removed = 0;
-        let attempts = 0;
-
-        // For symmetry, removals should be even unless the center cell is removed once
-        const target = cellsToRemove;
-
-        // If we want an odd number of removals with symmetry, we MUST remove the center cell once.
-        if (symmetric && (target % 2 === 1)) {
-            const cr = Math.floor(side / 2); // 4
-            const cc = Math.floor(side / 2); // 4
-
-            if (board[cr][cc] === 0) return false; // shouldn't happen
-
-            if (!canRemoveSingle(cr, cc)) return false;
-
-            const saved = board[cr][cc];
-            applyRemove(cr, cc);
-
-            const test = board.map(row => row.slice());
-            const solCount = countSolutions(test, 2);
-
-            if (solCount === 1) {
-                removed += 1;
-            } else {
-                revertRemove(cr, cc, saved);
-                return false; // force a restart; this solution grid can't support odd-symmetric target
-            }
-        }
-
-        for (let pass = 0; pass < maxPasses && removed < target && attempts < maxAttempts; pass++) {
-            const candidates = sortedCandidates();
-
-            for (const [r1, c1] of candidates) {
-                if (removed >= target || attempts >= maxAttempts) break;
-                if (board[r1][c1] === 0) continue;
-
-                // Determine symmetric partner
-                const r2 = side - 1 - r1;
-                const c2 = side - 1 - c1;
-
-                // Determine how many cells we'd remove this step
-                const isCenter = (r1 === r2 && c1 === c2);
-                const stepSize = (symmetric && !isCenter) ? 2 : 1;
-
-                // Don’t overshoot target
-                if (removed + stepSize > target) continue;
-
-                // Must be removable according to min constraints
-                if (!canRemoveSingle(r1, c1)) continue;
-                if (symmetric && !isCenter) {
-                    if (board[r2][c2] === 0) continue;
-                    if (!canRemoveSingle(r2, c2)) continue;
-                }
-
-                attempts++;
-
-                // Save values and remove
-                const v1 = board[r1][c1];
-                const v2 = (symmetric && !isCenter) ? board[r2][c2] : null;
-
-                applyRemove(r1, c1);
-                if (symmetric && !isCenter) applyRemove(r2, c2);
-
-                // Aesthetic cap check (optional but helps avoid ugly “dense box”)
-                if (!passesAestheticCaps()) {
-                    // revert immediately
-                    revertRemove(r1, c1, v1);
-                    if (symmetric && !isCenter) revertRemove(r2, c2, v2);
-                    continue;
-                }
-
-                // Uniqueness check on a copy (critical)
-                const test = board.map(row => row.slice());
-                const solCount = countSolutions(test, 2);
-
-                if (solCount === 1) {
-                    removed += stepSize;
-                } else {
-                    // revert if not unique
-                    revertRemove(r1, c1, v1);
-                    if (symmetric && !isCenter) revertRemove(r2, c2, v2);
-                }
-            }
-        }
-
-        return removed === target;
-    }
-
-    // Determine the number of cells to unfill based on difficulty
-    let cellsToUnfill;
-    if (difficulty === 'easy') {
-        cellsToUnfill = 35;
-    } else if (difficulty === 'medium') {
-        cellsToUnfill = 45;
-    } else if (difficulty === 'hard') {
-        cellsToUnfill = 55;
-    } else {
-        throw new Error(`Unknown difficulty: ${difficulty}`);
-    }
-
-    // Try multiple times to get exactly the requested removals while keeping uniqueness + balance
-    const maxRestarts = 30;
-    let success = false;
-
-    let bestPuzzle = null;
-    let bestRemoved = -1;
-
-    for (let attempt = 1; attempt <= maxRestarts; attempt++) {
-    // fresh solved grid
-    board = Array.from({ length: side }, () => Array(side).fill(0));
-    fillBoard(board);
-    solutionBoard = board.map(r => r.slice());
-
-    // try to carve a puzzle
-    const puzzle = board.map(r => r.slice());
-
-    // IMPORTANT: make box cap non-blocking
-    const ok = unfillBalancedUniqueSymmetric(puzzle, cellsToUnfill, {
-        minRowClues: 1,
-        minColClues: 1,
-        minBoxClues: 1,
-        maxBoxClues: 9,     // <-- change to 9 for now
-        symmetric: true,
-        maxPasses: 25,
-        maxAttempts: 30000
-    });
-
-    // Count how many were removed (so we can keep the best attempt)
-    const removedNow = puzzle.flat().filter(v => v === 0).length;
-
-    if (removedNow > bestRemoved) {
-        bestRemoved = removedNow;
-        bestPuzzle = puzzle;
-    }
-
-    if (ok) {
-        success = true;
-        bestPuzzle = puzzle;
-            break;
-    } else {
-    }
-    }
-
-    if (!bestPuzzle) {
-    throw new Error("Puzzle generation failed completely.");
-    }
-
-    if (!success) {
-    }
-
-    board = bestPuzzle;
-    return board;
-
+    if (!search(0)) return false;
+    for (let r = 0; r < 9; r++) board[r] = state.cells.slice(r * 9, r * 9 + 9);
+    return true;
 }
 
-function displaySudoku(board) {
-    const table = document.querySelector('table');
-    clearBoard(table);
+function countSolutions(board, limit = 2) {
+    const state = createSearchState(board);
+    if (!state) return 0;
 
-    for (let i = 0; i < 9; i++) {
-        const row = table.insertRow();
-        for (let j = 0; j < 9; j++) {
-            const cell = row.insertCell();
-            const value = board[i][j] || '';
-            if (value) {
-                const input = document.createElement('input');
-                input.type = 'text';
-                input.maxLength = 1;
-                input.value = value;
-                input.disabled = true; // Disable prefilled cells
-                input.className = 'sudoku-input';
-                cell.appendChild(input);
-            } else {
-                const div = document.createElement('div');
-                div.className = 'sudoku-input'; // Same class for consistent styling
-                cell.appendChild(div);
+    function search(depth, remaining) {
+        if (depth === state.empty.length) return 1;
+        const { position, candidates } = findBestEmpty(state, depth);
+        [state.empty[depth], state.empty[position]] = [state.empty[position], state.empty[depth]];
+        const i = state.empty[depth];
+        let count = 0;
+        for (let mask = candidates; mask; mask &= mask - 1) {
+            const bit = mask & -mask;
+            state.rows[ROW[i]] |= bit;
+            state.cols[COL[i]] |= bit;
+            state.boxes[BOX[i]] |= bit;
+            count += search(depth + 1, remaining - count);
+            state.rows[ROW[i]] ^= bit;
+            state.cols[COL[i]] ^= bit;
+            state.boxes[BOX[i]] ^= bit;
+            if (count >= remaining) break;
+        }
+        [state.empty[depth], state.empty[position]] = [state.empty[position], state.empty[depth]];
+        return count;
+    }
+
+    return search(0, limit);
+}
+
+function unfillBalancedUniqueSymmetric(board, target, {
+    minRowClues = 1, minColClues = 1, minBoxClues = 1
+} = {}) {
+    const rows = Array(9).fill(9);
+    const cols = Array(9).fill(9);
+    const boxes = Array(9).fill(9);
+    let removed = 0;
+
+    function change(i, value, delta) {
+        board[ROW[i]][COL[i]] = value;
+        rows[ROW[i]] += delta;
+        cols[COL[i]] += delta;
+        boxes[BOX[i]] += delta;
+    }
+
+    if (target % 2 === 1) {
+        change(40, 0, -1);
+        removed++;
+    }
+
+    // Each mirrored pair appears once; the center is never a loop candidate.
+    const candidates = shuffle(Array.from({ length: 40 }, (_, i) => i));
+    const density = i => rows[ROW[i]] + cols[COL[i]] + boxes[BOX[i]];
+    candidates.sort((a, b) => density(b) + density(80 - b) - density(a) - density(80 - a));
+    for (const first of candidates) {
+        if (removed === target) break;
+        const second = 80 - first;
+        const v1 = board[ROW[first]][COL[first]];
+        const v2 = board[ROW[second]][COL[second]];
+        change(first, 0, -1);
+        change(second, 0, -1);
+
+        // Check AFTER both removals, including pairs sharing a row, column or box.
+        const balanced = [first, second].every(i =>
+            rows[ROW[i]] >= minRowClues && cols[COL[i]] >= minColClues && boxes[BOX[i]] >= minBoxClues
+        );
+        if (balanced && countSolutions(board) === 1) {
+            removed += 2;
+        } else {
+            change(first, v1, 1);
+            change(second, v2, 1);
+        }
+    }
+    return removed === target;
+}
+
+// Keep candidate eliminations between rounds: recomputing them would undo tier 2.
+function createGradingState(board) {
+    const search = createSearchState(board);
+    if (!search) throw new Error('Invalid puzzle');
+    return {
+        cells: search.cells,
+        candidates: search.cells.map((value, i) => value ? 0 :
+            ALL_DIGITS & ~(search.rows[ROW[i]] | search.cols[COL[i]] | search.boxes[BOX[i]]))
+    };
+}
+
+function placeGradedDigit(state, i, bit) {
+    if (!bit || !(state.candidates[i] & bit)) throw new Error('Contradictory candidates');
+    state.cells[i] = digitForBit(bit);
+    state.candidates[i] = 0;
+    for (const peer of PEERS[i]) {
+        if (!state.cells[peer]) {
+            state.candidates[peer] &= ~bit;
+            if (!state.candidates[peer]) throw new Error('Contradictory candidates');
+        }
+    }
+}
+
+function runBasicTechniques(state) {
+    let changed;
+    do {
+        changed = false;
+        for (let i = 0; i < 81; i++) {
+            if (!state.cells[i] && BIT_COUNTS[state.candidates[i]] === 1) {
+                placeGradedDigit(state, i, state.candidates[i]);
+                changed = true;
+            }
+        }
+        for (const unit of UNITS) {
+            for (let bit = 1; bit <= ALL_DIGITS; bit <<= 1) {
+                let only = -1;
+                for (const i of unit) {
+                    if (state.candidates[i] & bit) {
+                        if (only !== -1) {
+                            only = -2;
+                            break;
+                        }
+                        only = i;
+                    }
+                }
+                if (only >= 0) {
+                    placeGradedDigit(state, only, bit);
+                    changed = true;
+                }
+            }
+        }
+    } while (changed);
+    return state.cells.every(value => value !== 0);
+}
+
+function eliminateTierTwo(state) {
+    let changed = false;
+    function eliminate(i, mask) {
+        if (state.candidates[i] & mask) {
+            state.candidates[i] &= ~mask;
+            if (!state.candidates[i]) throw new Error('Contradictory candidates');
+            changed = true;
+        }
+    }
+
+    for (let u = 0; u < UNITS.length; u++) {
+        const unit = UNITS[u];
+        for (let bit = 1; bit <= ALL_DIGITS; bit <<= 1) {
+            const positions = unit.filter(i => state.candidates[i] & bit);
+            if (positions.length < 2) continue;
+            const first = positions[0];
+            if (u >= 18) {
+                // Pointing: candidates in a box share a row or column.
+                if (positions.every(i => ROW[i] === ROW[first])) {
+                    for (const i of UNITS[ROW[first]]) if (BOX[i] !== u - 18) eliminate(i, bit);
+                }
+                if (positions.every(i => COL[i] === COL[first])) {
+                    for (const i of UNITS[9 + COL[first]]) if (BOX[i] !== u - 18) eliminate(i, bit);
+                }
+            } else if (positions.every(i => BOX[i] === BOX[first])) {
+                // Claiming: candidates in a row or column share a box.
+                for (const i of UNITS[18 + BOX[first]]) {
+                    if (u < 9 ? ROW[i] !== u : COL[i] !== u - 9) eliminate(i, bit);
+                }
+            }
+        }
+
+        for (let p = 0; p < unit.length; p++) {
+            const first = unit[p];
+            const mask = state.candidates[first];
+            if (BIT_COUNTS[mask] !== 2) continue;
+            const pair = unit.filter(i => state.candidates[i] === mask);
+            if (pair.length === 2) {
+                for (const i of unit) if (!pair.includes(i)) eliminate(i, mask);
             }
         }
     }
+    return changed;
+}
+
+function gradePuzzle(board) {
+    const state = createGradingState(board);
+    let highestTier = 1;
+    while (!runBasicTechniques(state)) {
+        if (!eliminateTierTwo(state)) return 3;
+        highestTier = 2;
+    }
+    return highestTier;
+}
+
+function generateSudoku(difficulty) {
+    if (!Object.prototype.hasOwnProperty.call(DIFFICULTIES, difficulty)) throw new Error(`Unknown difficulty: ${difficulty}`);
+    const level = DIFFICULTIES[difficulty];
+    const target = level.removals[Math.floor(Math.random() * level.removals.length)];
+    const deadline = performance.now() + GENERATION_BUDGET_MS;
+    let lastGenerated = null;
+    let lastAdvanced = null;
+    let attempts = 0;
+
+    do {
+        const solution = Array.from({ length: 9 }, () => Array(9).fill(0));
+        fillBoard(solution);
+        const puzzle = solution.map(row => row.slice());
+        const reachedTarget = unfillBalancedUniqueSymmetric(puzzle, target);
+        const grade = gradePuzzle(puzzle);
+        attempts++;
+        const generated = { puzzle, solution, grade, capped: false, attempts };
+        lastGenerated = generated;
+        if (grade >= 2) lastAdvanced = generated;
+        if (reachedTarget && grade === level.grade) return generated;
+    } while (performance.now() < deadline);
+
+    // Retain the matching solution from the same attempt, including on timeout.
+    const fallback = lastAdvanced || lastGenerated;
+    return { ...fallback, capped: true, attempts };
+}
+
+function isBoard(board) {
+    return Array.isArray(board) && board.length === 9 && board.every(row =>
+        Array.isArray(row) && row.length === 9 && row.every(value => Number.isInteger(value) && value >= 0 && value <= 9)
+    );
+}
+
+function isValidGame(game) {
+    if (!game || !Object.prototype.hasOwnProperty.call(DIFFICULTIES, game.difficulty) ||
+        typeof game.showingAnswer !== 'boolean' || !isBoard(game.puzzle) || !isBoard(game.solution)) return false;
+    if (game.solution.some(row => row.includes(0)) || !createSearchState(game.solution)) return false;
+    return game.puzzle.every((row, r) => row.every((value, c) => value === 0 || value === game.solution[r][c]));
+}
+
+function restoreGame() {
+    try {
+        const game = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        return isValidGame(game) ? game : null;
+    } catch {
+        return null;
+    }
+}
+
+function saveGame() {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(currentGame));
+    } catch {
+        // Storage can be blocked or full; the current game remains usable.
+    }
+}
+
+function displaySudoku() {
+    const table = document.getElementById('sudoku-board');
+    while (table.firstChild) {
+        table.removeChild(table.firstChild);
+    }
+    const board = currentGame.showingAnswer ? currentGame.solution : currentGame.puzzle;
+    for (let r = 0; r < 9; r++) {
+        const row = table.insertRow();
+        for (let c = 0; c < 9; c++) {
+            const cell = row.insertCell();
+            cell.textContent = board[r][c] || '';
+            if (currentGame.puzzle[r][c]) cell.className = 'clue';
+            else if (board[r][c]) cell.className = 'answer';
+        }
+    }
+    for (const id of Object.keys(DIFFICULTIES)) {
+        const button = document.getElementById(id);
+        const active = id === currentGame.difficulty;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+    }
+    const answerButton = document.getElementById('show-answer');
+    answerButton.textContent = currentGame.showingAnswer ? '문제 보기' : '정답 확인';
+    answerButton.setAttribute('aria-pressed', String(currentGame.showingAnswer));
+}
+
+function setGenerating(value) {
+    generating = value;
+    document.getElementById('generation-status').textContent = value ? '퍼즐을 만드는 중...' : '';
+    document.getElementById('sudoku-board').setAttribute('aria-busy', String(value));
+    document.querySelectorAll('button').forEach(button => { button.disabled = value; });
 }
 
 function initSudoku(difficulty) {
-    const loading = document.getElementById('loading');
-    const table = document.querySelector('table');
-    loading.style.display = 'block';
-    table.style.display = 'none';
-
-    setTimeout(() => {
-        const board = generateSudoku(difficulty);
-        localStorage.setItem('sudoku-puzzle', JSON.stringify(board));
-        localStorage.setItem('sudoku-solution-key', JSON.stringify(solutionBoard));
-        displaySudoku(board);
-        loading.style.display = 'none';
-        table.style.display = '';
-    }, 50);
+    if (generating) return;
+    setGenerating(true);
+    // Give the status and disabled buttons a paint before synchronous generation.
+    requestAnimationFrame(() => setTimeout(() => {
+        let failed = false;
+        try {
+            const { puzzle, solution } = generateSudoku(difficulty);
+            currentGame = { difficulty, puzzle, solution, showingAnswer: false };
+            displaySudoku();
+            saveGame();
+        } catch {
+            failed = true;
+        } finally {
+            setGenerating(false);
+            if (failed) document.getElementById('generation-status').textContent = '퍼즐을 만들지 못했습니다. 다시 시도해 주세요.';
+        }
+    }, 0));
 }
 
-document.addEventListener('DOMContentLoaded', function() {
-
-    // Check if there's a saved solution to restore
-    const savedSolution = localStorage.getItem('sudoku-solution');
-    const savedPuzzle = localStorage.getItem('sudoku-puzzle');
-
-    if (savedSolution) {
-        solutionBoard = JSON.parse(savedSolution);
-        displaySudoku(solutionBoard);
-    } else if (savedPuzzle) {
-        solutionBoard = JSON.parse(localStorage.getItem('sudoku-solution-key'));
-        displaySudoku(JSON.parse(savedPuzzle));
-    } else {
-        // Initial display with hard difficulty
-        initSudoku('hard'); // Default difficulty
-    }
-
-    // Set the hard button as active
-    document.getElementById('hard').classList.add('active');
-
-    // Manage button active state
-    const buttons = document.querySelectorAll('.btn');
-    buttons.forEach(button => {
-        button.addEventListener('click', function() {
-            if (this.id !== 'show-answer') {
-                const userConfirmed = confirm('새 게임을 시작하시겠습니까?');
-                if (userConfirmed) {
-                    // Clear saved data when starting a new game
-                    localStorage.removeItem('sudoku-solution');
-                    localStorage.removeItem('sudoku-puzzle');
-                    localStorage.removeItem('sudoku-solution-key');
-                    buttons.forEach(btn => btn.classList.remove('active'));
-                    this.classList.add('active');
-                    initSudoku(this.id); // Update to call initSudoku with the button id (difficulty)
-                }
-            } else {
-                const userConfirmed = confirm('정답을 확인하시겠습니까?');
-                if (userConfirmed) {
-                    // Save solution so it persists across refreshes
-                    localStorage.setItem('sudoku-solution', JSON.stringify(solutionBoard));
-                    displaySudoku(solutionBoard); // Display the solution board
-                }
-            }
+document.addEventListener('DOMContentLoaded', () => {
+    const buttons = document.getElementById('buttons');
+    for (const [id, level] of Object.entries(DIFFICULTIES)) {
+        const button = document.createElement('button');
+        button.id = id;
+        button.type = 'button';
+        button.className = `btn ${level.buttonClass}`;
+        button.textContent = level.label;
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('click', () => {
+            if (!generating && confirm('새 게임을 시작하시겠습니까?')) initSudoku(id);
         });
+        buttons.appendChild(button);
+    }
+    document.getElementById('show-answer').addEventListener('click', () => {
+        if (generating || !currentGame) return;
+        if (!currentGame.showingAnswer && !confirm('정답을 확인하시겠습니까?')) return;
+        currentGame.showingAnswer = !currentGame.showingAnswer;
+        displaySudoku();
+        saveGame();
     });
+    currentGame = restoreGame();
+    if (currentGame) displaySudoku();
+    else initSudoku('hard');
 });
