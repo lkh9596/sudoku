@@ -332,10 +332,25 @@ function isValidGame(game) {
     return game.puzzle.every((row, r) => row.every((value, c) => value === 0 || value === game.solution[r][c]));
 }
 
+// The previous version saved the puzzle under these keys and didn't record the level (it always showed hard).
+// Carry an in-progress puzzle over once, so updating the page doesn't replace it.
+function migrateLegacyGame() {
+    const game = {
+        difficulty: 'hard',
+        puzzle: JSON.parse(localStorage.getItem('sudoku-puzzle')),
+        solution: JSON.parse(localStorage.getItem('sudoku-solution-key')),
+        showingAnswer: localStorage.getItem('sudoku-solution') !== null
+    };
+    if (!isValidGame(game)) return null;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(game));
+    ['sudoku-puzzle', 'sudoku-solution-key', 'sudoku-solution'].forEach(key => localStorage.removeItem(key));
+    return game;
+}
+
 function restoreGame() {
     try {
         const game = JSON.parse(localStorage.getItem(STORAGE_KEY));
-        return isValidGame(game) ? game : null;
+        return isValidGame(game) ? game : migrateLegacyGame();
     } catch {
         return null;
     }
