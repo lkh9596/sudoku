@@ -417,7 +417,7 @@ function isSolved() {
     return ROW.every((r, i) => cellValue(i) === currentGame.solution[r][COL[i]]);
 }
 
-// A mark shows while the cell holds a digit that an earlier check found wrong there.
+// In on-screen play, a mark shows while the cell holds a digit that an earlier check found wrong there.
 function isMarked(i) {
     const entry = currentGame.entries[ROW[i]][COL[i]];
     return entry !== 0 && (wrongMarks[i] & (1 << (entry - 1))) !== 0;
@@ -498,7 +498,7 @@ function statusText(play, hasWrongEntries) {
     if (generating) return '퍼즐을 만드는 중...';
     if (generationFailed) return '퍼즐을 만들지 못했습니다. 다시 시도해 주세요.';
     if (play && play.solved) return '축하합니다! 퍼즐을 완성했습니다.';
-    if (play && play.marked) return `틀린 숫자가 ${play.marked}개 있습니다. 빨간 테두리 칸을 확인해 주세요.`;
+    if (play && play.marked) return `빨간 테두리 칸의 숫자 ${play.marked}개가 틀렸습니다.`;
     if (play && play.full) return '가로줄, 세로줄 또는 3×3 칸에 겹치는 숫자가 있습니다. 빨간색 숫자를 확인해 주세요.';
     if (hasWrongEntries) return '분홍색 칸은 입력한 숫자가 정답과 다른 칸입니다.';
     return '';
@@ -595,7 +595,7 @@ function undo() {
     commit();
 }
 
-// Compare entries with the solution only when the player asks. Clues are never marked.
+// Record each wrong cell and digit pair when the player taps 틀린 곳 확인. The check examines only player entries.
 function checkEntries() {
     if (!canPlay() || isSolved()) return;
     let found = false;
@@ -607,7 +607,7 @@ function checkEntries() {
         }
     }
     render();
-    if (!found) showStatus('입력한 숫자 중 틀린 숫자가 없습니다.');
+    if (!found) showStatus('입력한 숫자 중 틀린 것이 없습니다.');
 }
 
 function moveSelection(rowStep, colStep) {
