@@ -331,9 +331,11 @@ const MODES = { paper: '종이에 풀기', play: '화면에서 풀기' };
 const MAX_HISTORY = 100;
 let generationFailed = false;
 let mode = 'paper';
-// Selection and undo history reset on reload.
+// Selection, undo history, and check marks reset on reload.
 let selected = -1;
 let history = [];
+// For each cell, a bitmask of the digits that 틀린 곳 확인 found wrong there.
+let wrongMarks = new Uint16Array(81);
 
 function isValidGame(game) {
     if (!game || !Object.prototype.hasOwnProperty.call(DIFFICULTIES, game.difficulty) ||
@@ -415,6 +417,12 @@ function isSolved() {
     return ROW.every((r, i) => cellValue(i) === currentGame.solution[r][COL[i]]);
 }
 
+// A mark shows while the cell holds a digit that an earlier check found wrong there.
+function isMarked(i) {
+    const entry = currentGame.entries[ROW[i]][COL[i]];
+    return entry !== 0 && (wrongMarks[i] & (1 << (entry - 1))) !== 0;
+}
+
 // A clash is a repeated digit in a row, column, or box.
 function findConflicts() {
     const conflicts = new Set();
@@ -436,8 +444,12 @@ function findConflicts() {
 
 function playState() {
     const counts = Array(10).fill(0);
-    for (let i = 0; i < 81; i++) counts[cellValue(i)]++;
-    return { conflicts: findConflicts(), counts, full: counts[0] === 0, solved: isSolved() };
+    let marked = 0;
+    for (let i = 0; i < 81; i++) {
+        counts[cellValue(i)]++;
+        if (isMarked(i)) marked++;
+    }
+    return { conflicts: findConflicts(), counts, full: counts[0] === 0, marked, solved: isSolved() };
 }
 
 function renderBoard(play) {
@@ -475,6 +487,7 @@ function renderBoard(play) {
                 else if (r === ROW[selected] || c === COL[selected] || BOX[i] === BOX[selected]) cell.classList.add('related');
             }
             if (entries[r][c] && play.conflicts.has(i)) cell.classList.add('conflict');
+            if (isMarked(i)) cell.classList.add('marked');
             if (value) cell.textContent = value;
         }
     }
@@ -485,6 +498,7 @@ function statusText(play, hasWrongEntries) {
     if (generating) return '퍼즐을 만드는 중...';
     if (generationFailed) return '퍼즐을 만들지 못했습니다. 다시 시도해 주세요.';
     if (play && play.solved) return '축하합니다! 퍼즐을 완성했습니다.';
+    if (play && play.marked) return `틀린 숫자가 ${play.marked}개 있습니다. 빨간 테두리 칸을 확인해 주세요.`;
     if (play && play.full) return '가로줄, 세로줄 또는 3×3 칸에 겹치는 숫자가 있습니다. 빨간색 숫자를 확인해 주세요.';
     if (hasWrongEntries) return '분홍색 칸은 입력한 숫자가 정답과 다른 칸입니다.';
     return '';
@@ -529,6 +543,7 @@ function renderControls(play, hasWrongEntries) {
             button.classList.toggle('done', play.counts[n] >= 9);
         }
         document.getElementById('erase').disabled = locked;
+        document.getElementById('check').disabled = locked;
         document.getElementById('undo').disabled = locked || history.length === 0;
     }
     showStatus(statusText(play, hasWrongEntries));
@@ -580,6 +595,21 @@ function undo() {
     commit();
 }
 
+// Compare entries with the solution only when the player asks. Clues are never marked.
+function checkEntries() {
+    if (!canPlay() || isSolved()) return;
+    let found = false;
+    for (let i = 0; i < 81; i++) {
+        const entry = currentGame.entries[ROW[i]][COL[i]];
+        if (entry && entry !== currentGame.solution[ROW[i]][COL[i]]) {
+            wrongMarks[i] |= 1 << (entry - 1);
+            found = true;
+        }
+    }
+    render();
+    if (!found) showStatus('입력한 숫자 중 틀린 숫자가 없습니다.');
+}
+
 function moveSelection(rowStep, colStep) {
     if (selected < 0) {
         selected = 0;
@@ -616,6 +646,7 @@ function initSudoku(difficulty) {
             currentGame = { difficulty, puzzle, solution, showingAnswer: false, entries: emptyGrid() };
             selected = -1;
             history = [];
+            wrongMarks = new Uint16Array(81);
             saveGame();
         } catch {
             generationFailed = true;
@@ -657,6 +688,7 @@ function buildPlayControls() {
     }
     pad.appendChild(createButton('erase', '지우기', 'btn', () => setSelectedDigit(0)));
     pad.appendChild(createButton('undo', '되돌리기', 'btn', undo));
+    pad.appendChild(createButton('check', '틀린 곳 확인', 'btn pad-check', checkEntries));
     document.getElementById('generation-status').after(pad);
 
     // Restore the board status before the tapped button can show a new hint.
