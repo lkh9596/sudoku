@@ -67,7 +67,113 @@ h1 {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
+    align-items: center;
     gap: 8px;
+}
+
+/* The current level and 새 게임 share the row that held the four level buttons. */
+#level-text {
+    margin-right: 8px;
+    font-size: 17px;
+}
+
+#level-text:empty {
+    display: none;
+}
+
+#new-game {
+    touch-action: manipulation;
+}
+
+#new-game:focus:not(:focus-visible) {
+    box-shadow: none;
+}
+
+/* The level chooser. The dialog covers the whole screen and dims it with its own background,
+   so a tap outside the panel lands on the dialog. The same rules serve the native modal and
+   the fallback for browsers without showModal, which only toggles the open attribute. */
+#new-game-dialog:not([open]) {
+    display: none;
+}
+
+#new-game-dialog[open] {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1050;
+    display: flex;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: manipulation;
+    border: 0;
+    color: #212529;
+    background-color: rgba(0, 0, 0, 0.5);
+}
+
+#new-game-dialog::backdrop {
+    background-color: transparent;
+}
+
+/* Auto margins centre the panel and still let a short screen scroll to its top. */
+.new-game-panel {
+    width: 100%;
+    max-width: 340px;
+    margin: auto;
+    padding: 20px;
+    text-align: center;
+    word-break: keep-all;
+    background-color: #fff;
+    border-radius: 8px;
+}
+
+/* In the modal path, the panel takes initial focus to keep the first level free of a focus glow. */
+.new-game-panel:focus {
+    outline: none;
+}
+
+.new-game-panel h2 {
+    margin: 0 0 8px;
+    font-size: 24px;
+}
+
+.new-game-panel p {
+    margin: 0 0 8px;
+    font-size: 17px;
+}
+
+.new-game-panel .btn {
+    display: block;
+    width: 100%;
+    min-height: 50px;
+    margin-top: 10px;
+    font-size: 18px;
+    touch-action: manipulation;
+}
+
+/* Extra space keeps 취소 apart from 매우 어려움. */
+#new-game-cancel {
+    margin-top: 20px;
+}
+
+/* Hide the focus glow that a click gives in some browsers, but keep the ring on the current level. */
+.new-game-panel .btn:focus:not(:focus-visible) {
+    box-shadow: none;
+}
+
+.new-game-panel .btn.active,
+.new-game-panel .btn.active:focus {
+    box-shadow: 0 0 0 2px #fff, 0 0 0 5px #222;
+}
+
+.new-game-panel .btn.active:focus-visible {
+    outline: 3px solid #0056b3;
+    outline-offset: 6px;
 }
 
 .btn {
@@ -96,7 +202,7 @@ h1 {
     box-shadow: none;
 }
 
-/* On-screen mode uses tighter spacing in both views. In the puzzle view, the board, status, and all three pad rows fit at 390×664, 393×659, and 430×746. The difficulty buttons may need a scroll. */
+/* On-screen mode uses tighter spacing in both views. In the puzzle view, the board, status, and all three pad rows fit at 390×664, 393×659, and 430×746. The 새 게임 row may need a scroll. */
 .mode-play .container {
     padding-top: 8px !important;
 }

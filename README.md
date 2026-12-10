@@ -5,6 +5,7 @@ This web app generates Sudoku puzzles for you to replicate and solve manually on
 ## Features
 
 - Generates unique Sudoku puzzles at four levels: Easy (green), Medium (yellow), Hard (red), and Very Hard (black).
+- “새 게임” opens a chooser with the four levels and “취소”, with the current level ringed. The current level is also shown as text beside the button.
 - Hard can be solved with singles, locked candidates, and naked pairs; Very Hard may need trial and error.
 - Displays a Sudoku grid with some cells pre-filled according to the selected difficulty level.
 - Toggles between the puzzle and its solution, with original clues in bold black and answer digits in blue.
@@ -18,9 +19,9 @@ This web app generates Sudoku puzzles for you to replicate and solve manually on
 
 ## How to Use
 
-1. Choose Easy (green), Medium (yellow), Hard (red), or Very Hard (black). Confirm to start a new puzzle. The confirmation warns about losing any numbers you have entered. The first visit starts at Hard.
+1. The page starts a Hard puzzle when it cannot restore a saved game. Tap “새 게임” and pick Easy (green), Medium (yellow), Hard (red), or Very Hard (black), then confirm to start a new puzzle. The confirmation warns about losing any numbers you have entered. “취소”, a tap outside the chooser, or Esc closes the chooser and changes nothing.
 2. To solve on paper, copy the displayed Sudoku puzzle onto a piece of paper.
-   - To solve on screen, tap “화면에서 풀기”, select a cell, and use the pad. It contains digits 1–9, “지우기” to erase a digit, “되돌리기” to undo the last edit, “틀린 곳 확인” to frame the digits you entered that are wrong, and “모두 지우기” to erase all the digits you entered after a confirmation. If you try to enter a digit without selecting a cell or with a clue selected, a hint below the board asks you to select a cell or explains that the clue is fixed. Completing the puzzle shows a message and locks editing, undo, the check, and “모두 지우기”. On a computer, the number keys, Backspace, and the arrow keys also work.
+   - To solve on screen, tap “화면에서 풀기”, select a cell, and use the pad. It contains digits 1–9, “지우기” to erase a digit, “되돌리기” to undo the last edit, “틀린 곳 확인” to frame the digits you entered that are wrong, and “모두 지우기” to erase all the digits you entered after a confirmation. If you try to enter a digit without selecting a cell or with a clue selected, a hint below the board asks you to select a cell or explains that the clue is fixed. Completing the puzzle shows a message and locks editing, undo, the check, and “모두 지우기”. On a computer, the number keys, Backspace, and the arrow keys also work while the chooser is closed.
 3. In paper mode, “정답 확인” opens a confirmation. In on-screen mode, “정답 보기” opens a confirmation that explains it will reveal the whole solution. A message explains any pink cells, which show where your entries differ from the solution. In either mode, “문제 보기” returns to the puzzle without another confirmation. Your entries are still there when you return to on-screen play.
 4. Reloading restores the same puzzle, difficulty, view, mode, and on-screen entries when browser storage is available. Undo history and recorded check results reset on reload, so any red frames from “틀린 곳 확인” disappear.
 

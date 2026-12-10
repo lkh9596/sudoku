@@ -521,13 +521,9 @@ function renderControls(play, hasWrongEntries) {
         button.setAttribute('aria-pressed', String(active));
         button.disabled = generating;
     }
-    for (const id of Object.keys(DIFFICULTIES)) {
-        const button = document.getElementById(id);
-        const active = currentGame !== null && id === currentGame.difficulty;
-        button.classList.toggle('active', active);
-        button.setAttribute('aria-pressed', String(active));
-        button.disabled = generating;
-    }
+    document.getElementById('level-text').textContent =
+        currentGame ? `난이도: ${DIFFICULTIES[currentGame.difficulty].label}` : '';
+    document.getElementById('new-game').disabled = generating;
     const answerButton = document.getElementById('show-answer');
     if (currentGame) {
         const revealLabel = mode === 'play' ? '정답 보기' : '정답 확인';
@@ -561,7 +557,7 @@ function render() {
 }
 
 function canPlay() {
-    return mode === 'play' && !generating && currentGame !== null && !currentGame.showingAnswer;
+    return mode === 'play' && !generating && currentGame !== null && !currentGame.showingAnswer && !isChooserOpen();
 }
 
 function recordHistory(marks) {
@@ -682,6 +678,104 @@ function createButton(id, label, className, onClick) {
     return button;
 }
 
+// The level chooser is a modal <dialog>. Without showModal (iOS Safari before 15.4) the same element
+// opens through its open attribute; styles.css draws both cases as the same full-screen overlay.
+function chooserDialog() {
+    return document.getElementById('new-game-dialog');
+}
+
+function isChooserOpen() {
+    const dialog = chooserDialog();
+    return dialog !== null && dialog.hasAttribute('open');
+}
+
+let chooserTap = null;
+
+function rememberChooserTap(event) {
+    chooserTap = event.type === 'click' && event.detail > 0
+        ? { time: event.timeStamp, x: event.clientX, y: event.clientY }
+        : null;
+}
+
+function openChooser(event) {
+    const dialog = chooserDialog();
+    if (generating || dialog.hasAttribute('open')) return;
+    for (const id of Object.keys(DIFFICULTIES)) {
+        const button = document.getElementById(`new-game-${id}`);
+        const active = currentGame?.difficulty === id;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+    }
+    rememberChooserTap(event);
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+}
+
+function closeChooser(event) {
+    const dialog = chooserDialog();
+    rememberChooserTap(event);
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+}
+
+// Build 새 게임 in the row that held the level buttons, so a cached page can run this script.
+function buildNewGame() {
+    const row = document.getElementById('buttons');
+    row.removeAttribute('aria-label');
+    row.setAttribute('aria-labelledby', 'level-text new-game');
+    const levelText = document.createElement('span');
+    levelText.id = 'level-text';
+    row.appendChild(levelText);
+    row.appendChild(createButton('new-game', '새 게임', 'btn btn-dark', openChooser));
+
+    const dialog = document.createElement('dialog');
+    dialog.id = 'new-game-dialog';
+    dialog.setAttribute('aria-labelledby', 'new-game-title');
+    const panel = document.createElement('div');
+    panel.className = 'new-game-panel';
+    // Without panel autofocus, showModal() focuses 쉬움 and Bootstrap's :focus rule paints its glow.
+    // Safari matches :focus-visible for that initial focus, so the pointer-focus rule cannot hide it.
+    panel.tabIndex = -1;
+    panel.setAttribute('autofocus', '');
+    const title = document.createElement('h2');
+    title.id = 'new-game-title';
+    title.textContent = '새 게임';
+    const prompt = document.createElement('p');
+    prompt.textContent = '난이도를 선택하세요';
+    panel.append(title, prompt);
+    for (const [id, level] of Object.entries(DIFFICULTIES)) {
+        panel.appendChild(createButton(`new-game-${id}`, level.label, `btn ${level.buttonClass} new-game-level`, event => {
+            closeChooser(event);
+            const message = hasEntries()
+                ? '새 게임을 시작하면 지금까지 입력한 숫자가 모두 지워집니다. 새 게임을 시작하시겠습니까?'
+                : '새 게임을 시작하시겠습니까?';
+            if (confirm(message)) initSudoku(id);
+        }));
+    }
+    panel.appendChild(createButton('new-game-cancel', '취소', 'btn btn-outline-secondary', closeChooser));
+    dialog.appendChild(panel);
+    document.body.appendChild(dialog);
+
+    // The dialog fills the screen, so a tap outside the panel lands on the dialog itself.
+    dialog.addEventListener('click', event => {
+        if (event.target === dialog) closeChooser(event);
+    });
+    // Opening or closing can put a different button under the finger mid-double-tap.
+    // Catch only pointer clicks near the transition tap during the double-tap interval.
+    document.addEventListener('click', event => {
+        if (event.detail === 0 || !chooserTap || event.timeStamp - chooserTap.time >= 300) return;
+        if (Math.hypot(event.clientX - chooserTap.x, event.clientY - chooserTap.y) > 24) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, true);
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && isChooserOpen()) {
+            event.preventDefault();
+            closeChooser(event);
+        }
+    });
+}
+
 // Build the play controls from containers present in the original HTML so a cached page can run this script.
 function buildPlayControls() {
     const modeSwitch = document.createElement('div');
@@ -736,23 +830,7 @@ function buildPlayControls() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    const buttons = document.getElementById('buttons');
-    for (const [id, level] of Object.entries(DIFFICULTIES)) {
-        const button = document.createElement('button');
-        button.id = id;
-        button.type = 'button';
-        button.className = `btn ${level.buttonClass}`;
-        button.textContent = level.label;
-        button.setAttribute('aria-pressed', 'false');
-        button.addEventListener('click', () => {
-            if (generating) return;
-            const message = hasEntries()
-                ? '새 게임을 시작하면 지금까지 입력한 숫자가 모두 지워집니다. 새 게임을 시작하시겠습니까?'
-                : '새 게임을 시작하시겠습니까?';
-            if (confirm(message)) initSudoku(id);
-        });
-        buttons.appendChild(button);
-    }
+    buildNewGame();
     document.getElementById('show-answer').addEventListener('click', () => {
         if (generating || !currentGame) return;
         const message = mode === 'play' ? '정답 전체가 표시됩니다. 정답을 보시겠습니까?' : '정답을 확인하시겠습니까?';
