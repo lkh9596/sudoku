@@ -692,9 +692,14 @@ function isChooserOpen() {
 let chooserTap = null;
 
 function rememberChooserTap(event) {
-    chooserTap = event.type === 'click' && event.detail > 0
-        ? { time: event.timeStamp, x: event.clientX, y: event.clientY }
+    if (event.type !== 'click' || event.detail === 0) {
+        chooserTap = null;
+        return;
+    }
+    const cancelBounds = event.currentTarget.id === 'new-game-cancel'
+        ? event.currentTarget.getBoundingClientRect()
         : null;
+    chooserTap = { time: event.timeStamp, x: event.clientX, y: event.clientY, cancelBounds };
 }
 
 function openChooser(event) {
@@ -760,11 +765,19 @@ function buildNewGame() {
     dialog.addEventListener('click', event => {
         if (event.target === dialog) closeChooser(event);
     });
-    // Opening or closing can put a different button under the finger mid-double-tap.
-    // Catch only pointer clicks near the transition tap during the double-tap interval.
+    // A pointer close via 취소 guards its former button area for 600 ms.
+    // Other pointer transitions guard within 24 px of the tap for 300 ms.
+    // Keyboard clicks pass through either guard.
     document.addEventListener('click', event => {
-        if (event.detail === 0 || !chooserTap || event.timeStamp - chooserTap.time >= 300) return;
-        if (Math.hypot(event.clientX - chooserTap.x, event.clientY - chooserTap.y) > 24) return;
+        if (event.detail === 0 || !chooserTap) return;
+        const { time, x, y, cancelBounds } = chooserTap;
+        const elapsed = event.timeStamp - time;
+        if (cancelBounds) {
+            if (elapsed > 600 || event.clientX < cancelBounds.left || event.clientX > cancelBounds.right ||
+                event.clientY < cancelBounds.top || event.clientY > cancelBounds.bottom) return;
+        } else if (elapsed >= 300 || Math.hypot(event.clientX - x, event.clientY - y) > 24) {
+            return;
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
     }, true);
