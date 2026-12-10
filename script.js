@@ -5,6 +5,10 @@ const DIFFICULTIES = {
     expert: { label: '매우 어려움', buttonClass: 'btn-dark', removals: [54, 55], grade: 3 }
 };
 const STORAGE_KEY = 'sudoku-game';
+// A device preference, kept apart from the saved game.
+const MODE_KEY = 'sudoku-mode';
+const MODES = { paper: '종이에 풀기', play: '화면에서 풀기' };
+const MAX_HISTORY = 100;
 const GENERATION_BUDGET_MS = 2000;
 const ALL_DIGITS = 0x1ff;
 const BIT_COUNTS = new Uint8Array(512);
@@ -24,6 +28,12 @@ const PEERS = ROW.map((r, i) => Array.from(new Set([
 ])).filter(peer => peer !== i));
 let currentGame = null;
 let generating = false;
+let generationFailed = false;
+let mode = 'paper';
+// Play-mode state that is not saved: the selected cell (0-80, or -1), note input, and undo snapshots.
+let selected = -1;
+let notesMode = false;
+let history = [];
 
 function shuffle(array) {
     for (let i = array.length - 1; i > 0; i--) {
@@ -347,10 +357,31 @@ function migrateLegacyGame() {
     return game;
 }
 
+function emptyGrid() {
+    return Array.from({ length: 9 }, () => Array(9).fill(0));
+}
+
+function copyGrid(grid) {
+    return grid.map(row => row.slice());
+}
+
+// Saves from before play mode have no entries or notes. A damaged field is reset on its own; the puzzle is kept.
+function withPlayState(game) {
+    const entriesValid = isBoard(game.entries) &&
+        game.entries.every((row, r) => row.every((value, c) => value === 0 || game.puzzle[r][c] === 0));
+    const notesValid = Array.isArray(game.notes) && game.notes.length === 9 && game.notes.every(row =>
+        Array.isArray(row) && row.length === 9 && row.every(mask => Number.isInteger(mask) && mask >= 0 && mask <= ALL_DIGITS)
+    );
+    if (!entriesValid) game.entries = emptyGrid();
+    if (!notesValid) game.notes = emptyGrid();
+    return game;
+}
+
 function restoreGame() {
     try {
-        const game = JSON.parse(localStorage.getItem(STORAGE_KEY));
-        return isValidGame(game) ? game : migrateLegacyGame();
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        const game = isValidGame(saved) ? saved : migrateLegacyGame();
+        return game && withPlayState(game);
     } catch {
         return null;
     }
@@ -364,37 +395,243 @@ function saveGame() {
     }
 }
 
-function displaySudoku() {
+function loadMode() {
+    try {
+        return localStorage.getItem(MODE_KEY) === 'play' ? 'play' : 'paper';
+    } catch {
+        return 'paper';
+    }
+}
+
+function saveMode() {
+    try {
+        localStorage.setItem(MODE_KEY, mode);
+    } catch {
+        // The mode still applies until the page is closed.
+    }
+}
+
+function cellValue(i) {
+    return currentGame.puzzle[ROW[i]][COL[i]] || currentGame.entries[ROW[i]][COL[i]];
+}
+
+function isSolved() {
+    return ROW.every((r, i) => cellValue(i) === currentGame.solution[r][COL[i]]);
+}
+
+// Duplicates are judged by the rules alone, never against the solution, so a wrong digit stays unmarked until it clashes.
+function findConflicts() {
+    const conflicts = new Set();
+    for (const unit of UNITS) {
+        const seen = new Map();
+        for (const i of unit) {
+            const value = cellValue(i);
+            if (!value) continue;
+            if (seen.has(value)) {
+                conflicts.add(i);
+                conflicts.add(seen.get(value));
+            } else {
+                seen.set(value, i);
+            }
+        }
+    }
+    return conflicts;
+}
+
+function playState() {
+    const counts = Array(10).fill(0);
+    for (let i = 0; i < 81; i++) counts[cellValue(i)]++;
+    return { conflicts: findConflicts(), counts, full: counts[0] === 0, solved: isSolved() };
+}
+
+function notesGrid(mask) {
+    const grid = document.createElement('div');
+    grid.className = 'notes';
+    for (let n = 1; n <= 9; n++) {
+        const mark = document.createElement('span');
+        if (mask & (1 << (n - 1))) mark.textContent = n;
+        grid.appendChild(mark);
+    }
+    return grid;
+}
+
+function renderBoard(play) {
     const table = document.getElementById('sudoku-board');
     while (table.firstChild) {
         table.removeChild(table.firstChild);
     }
-    const board = currentGame.showingAnswer ? currentGame.solution : currentGame.puzzle;
+    const { puzzle, solution, entries, notes, showingAnswer } = currentGame;
+    const board = showingAnswer ? solution : puzzle;
+    const selectedValue = play && selected >= 0 ? cellValue(selected) : 0;
     for (let r = 0; r < 9; r++) {
         const row = table.insertRow();
         for (let c = 0; c < 9; c++) {
+            const i = r * 9 + c;
             const cell = row.insertCell();
-            cell.textContent = board[r][c] || '';
-            if (currentGame.puzzle[r][c]) cell.className = 'clue';
-            else if (board[r][c]) cell.className = 'answer';
+            cell.dataset.index = i;
+            if (!play) {
+                // Paper mode, and the answer view of either mode.
+                cell.textContent = board[r][c] || '';
+                if (puzzle[r][c]) cell.className = 'clue';
+                else if (board[r][c]) cell.className = 'answer';
+                if (mode === 'play' && entries[r][c] && entries[r][c] !== solution[r][c]) cell.classList.add('wrong');
+                continue;
+            }
+            const value = cellValue(i);
+            if (puzzle[r][c]) cell.classList.add('clue');
+            else if (value) cell.classList.add('entry');
+            if (i === selected) {
+                cell.classList.add('selected');
+            } else if (selected >= 0) {
+                if (value && value === selectedValue) cell.classList.add('same-digit');
+                else if (r === ROW[selected] || c === COL[selected] || BOX[i] === BOX[selected]) cell.classList.add('related');
+            }
+            if (play.conflicts.has(i)) cell.classList.add('conflict');
+            if (value) cell.textContent = value;
+            else if (notes[r][c]) cell.appendChild(notesGrid(notes[r][c]));
         }
+    }
+}
+
+function statusText(play) {
+    if (generating) return '퍼즐을 만드는 중...';
+    if (generationFailed) return '퍼즐을 만들지 못했습니다. 다시 시도해 주세요.';
+    if (play && play.solved) return '축하합니다! 퍼즐을 완성했습니다.';
+    if (play && play.full) return '빨간색 숫자를 다시 확인해 주세요.';
+    return '';
+}
+
+function renderControls(play) {
+    document.body.classList.toggle('mode-play', mode === 'play');
+    for (const id of Object.keys(MODES)) {
+        const button = document.getElementById(`mode-${id}`);
+        const active = id === mode;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+        button.disabled = generating;
     }
     for (const id of Object.keys(DIFFICULTIES)) {
         const button = document.getElementById(id);
-        const active = id === currentGame.difficulty;
+        const active = currentGame !== null && id === currentGame.difficulty;
         button.classList.toggle('active', active);
         button.setAttribute('aria-pressed', String(active));
+        button.disabled = generating;
     }
     const answerButton = document.getElementById('show-answer');
-    answerButton.textContent = currentGame.showingAnswer ? '문제 보기' : '정답 확인';
-    answerButton.setAttribute('aria-pressed', String(currentGame.showingAnswer));
+    if (currentGame) {
+        answerButton.textContent = currentGame.showingAnswer ? '문제 보기' : '정답 확인';
+        answerButton.setAttribute('aria-pressed', String(currentGame.showingAnswer));
+    }
+    answerButton.disabled = generating;
+
+    document.getElementById('play-controls').hidden = !play;
+    if (play) {
+        // A solved board takes no more input; undoing would only unsolve it.
+        const locked = generating || play.solved;
+        for (let n = 1; n <= 9; n++) {
+            const button = document.getElementById(`digit-${n}`);
+            button.disabled = locked;
+            button.classList.toggle('done', play.counts[n] >= 9);
+        }
+        document.getElementById('erase').disabled = locked;
+        const notesButton = document.getElementById('notes');
+        notesButton.disabled = locked;
+        notesButton.textContent = notesMode ? '메모: 켬' : '메모: 끔';
+        notesButton.classList.toggle('active', notesMode);
+        notesButton.setAttribute('aria-pressed', String(notesMode));
+        document.getElementById('undo').disabled = locked || history.length === 0;
+    }
+    document.getElementById('generation-status').textContent = statusText(play);
+}
+
+function render() {
+    const play = mode === 'play' && currentGame && !currentGame.showingAnswer ? playState() : null;
+    if (currentGame) renderBoard(play);
+    renderControls(play);
+}
+
+function canPlay() {
+    return mode === 'play' && !generating && currentGame !== null && !currentGame.showingAnswer;
+}
+
+function canEditSelected() {
+    return canPlay() && selected >= 0 && currentGame.puzzle[ROW[selected]][COL[selected]] === 0 && !isSolved();
+}
+
+function recordHistory() {
+    history.push({ entries: copyGrid(currentGame.entries), notes: copyGrid(currentGame.notes), selected });
+    if (history.length > MAX_HISTORY) history.shift();
+}
+
+function commit() {
+    saveGame();
+    render();
+}
+
+function enterDigit(n) {
+    if (!canEditSelected()) return;
+    const r = ROW[selected];
+    const c = COL[selected];
+    const bit = 1 << (n - 1);
+    if (notesMode) {
+        // Notes belong to empty cells only.
+        if (currentGame.entries[r][c]) return;
+        recordHistory();
+        currentGame.notes[r][c] ^= bit;
+    } else {
+        // Repeating the cell's digit does nothing: erasing is its own button, so a double tap is harmless.
+        if (currentGame.entries[r][c] === n) return;
+        recordHistory();
+        currentGame.entries[r][c] = n;
+        currentGame.notes[r][c] = 0;
+        for (const peer of PEERS[selected]) currentGame.notes[ROW[peer]][COL[peer]] &= ~bit;
+    }
+    commit();
+}
+
+function eraseSelected() {
+    if (!canEditSelected()) return;
+    const r = ROW[selected];
+    const c = COL[selected];
+    if (!currentGame.entries[r][c] && !currentGame.notes[r][c]) return;
+    recordHistory();
+    currentGame.entries[r][c] = 0;
+    currentGame.notes[r][c] = 0;
+    commit();
+}
+
+function undo() {
+    if (!canPlay() || history.length === 0 || isSolved()) return;
+    const previous = history.pop();
+    currentGame.entries = previous.entries;
+    currentGame.notes = previous.notes;
+    selected = previous.selected;
+    commit();
+}
+
+function moveSelection(rowStep, colStep) {
+    if (selected < 0) {
+        selected = 0;
+    } else {
+        const r = Math.min(8, Math.max(0, ROW[selected] + rowStep));
+        const c = Math.min(8, Math.max(0, COL[selected] + colStep));
+        selected = r * 9 + c;
+    }
+    render();
+}
+
+function setMode(next) {
+    if (generating || next === mode) return;
+    mode = next;
+    saveMode();
+    render();
 }
 
 function setGenerating(value) {
     generating = value;
-    document.getElementById('generation-status').textContent = value ? '퍼즐을 만드는 중...' : '';
+    if (value) generationFailed = false;
     document.getElementById('sudoku-board').setAttribute('aria-busy', String(value));
-    document.querySelectorAll('button').forEach(button => { button.disabled = value; });
+    render();
 }
 
 function initSudoku(difficulty) {
@@ -402,19 +639,90 @@ function initSudoku(difficulty) {
     setGenerating(true);
     // Give the status and disabled buttons a paint before synchronous generation.
     requestAnimationFrame(() => setTimeout(() => {
-        let failed = false;
         try {
             const { puzzle, solution } = generateSudoku(difficulty);
-            currentGame = { difficulty, puzzle, solution, showingAnswer: false };
-            displaySudoku();
+            currentGame = { difficulty, puzzle, solution, showingAnswer: false, entries: emptyGrid(), notes: emptyGrid() };
+            selected = -1;
+            notesMode = false;
+            history = [];
             saveGame();
         } catch {
-            failed = true;
+            generationFailed = true;
         } finally {
             setGenerating(false);
-            if (failed) document.getElementById('generation-status').textContent = '퍼즐을 만들지 못했습니다. 다시 시도해 주세요.';
         }
     }, 0));
+}
+
+function createButton(id, label, className, onClick) {
+    const button = document.createElement('button');
+    button.id = id;
+    button.type = 'button';
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener('click', onClick);
+    return button;
+}
+
+// The page's HTML is left as it was, so a browser holding a cached index.html still gets the new controls.
+function buildPlayControls() {
+    const modeSwitch = document.createElement('div');
+    modeSwitch.id = 'mode-switch';
+    const group = document.createElement('div');
+    group.className = 'btn-group';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', '풀이 방식');
+    for (const [id, label] of Object.entries(MODES)) {
+        group.appendChild(createButton(`mode-${id}`, label, 'btn btn-outline-secondary', () => setMode(id)));
+    }
+    modeSwitch.appendChild(group);
+    const boardContainer = document.querySelector('.board-container');
+    boardContainer.parentNode.insertBefore(modeSwitch, boardContainer);
+
+    const pad = document.createElement('div');
+    pad.id = 'play-controls';
+    pad.hidden = true;
+    const digitRows = [[1, 2, 3, 4, 5], [6, 7, 8, 9]];
+    for (const digits of digitRows) {
+        const row = document.createElement('div');
+        row.className = 'pad-row';
+        for (const n of digits) {
+            row.appendChild(createButton(`digit-${n}`, String(n), 'btn pad-digit', () => enterDigit(n)));
+        }
+        pad.appendChild(row);
+    }
+    pad.lastChild.appendChild(createButton('erase', '지우기', 'btn', eraseSelected));
+    const actions = document.createElement('div');
+    actions.className = 'pad-row pad-actions';
+    actions.appendChild(createButton('notes', '메모: 끔', 'btn', () => {
+        notesMode = !notesMode;
+        render();
+    }));
+    actions.appendChild(createButton('undo', '되돌리기', 'btn', undo));
+    pad.appendChild(actions);
+    const status = document.getElementById('generation-status');
+    status.parentNode.insertBefore(pad, status.nextSibling);
+
+    document.getElementById('sudoku-board').addEventListener('click', event => {
+        const cell = event.target.closest('td');
+        if (!cell || !canPlay()) return;
+        selected = Number(cell.dataset.index);
+        render();
+    });
+
+    document.addEventListener('keydown', event => {
+        if (event.ctrlKey || event.metaKey || event.altKey || !canPlay()) return;
+        switch (event.key) {
+        case 'ArrowUp': event.preventDefault(); moveSelection(-1, 0); break;
+        case 'ArrowDown': event.preventDefault(); moveSelection(1, 0); break;
+        case 'ArrowLeft': event.preventDefault(); moveSelection(0, -1); break;
+        case 'ArrowRight': event.preventDefault(); moveSelection(0, 1); break;
+        case 'Backspace':
+        case 'Delete': event.preventDefault(); eraseSelected(); break;
+        default:
+            if (/^[1-9]$/.test(event.key)) enterDigit(Number(event.key));
+        }
+    });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -435,10 +743,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (generating || !currentGame) return;
         if (!currentGame.showingAnswer && !confirm('정답을 확인하시겠습니까?')) return;
         currentGame.showingAnswer = !currentGame.showingAnswer;
-        displaySudoku();
+        render();
         saveGame();
     });
+    buildPlayControls();
+    mode = loadMode();
     currentGame = restoreGame();
-    if (currentGame) displaySudoku();
-    else initSudoku('hard');
+    render();
+    if (!currentGame) initSudoku('hard');
 });

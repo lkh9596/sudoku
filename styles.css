@@ -80,3 +80,148 @@ h1 {
 .btn.active {
     box-shadow: 0 0 0 2px #fff, 0 0 0 5px #222;
 }
+
+/* Mode switch, shown in both modes */
+#mode-switch {
+    margin-top: 4px;
+}
+
+#mode-switch .btn {
+    padding: 6px 14px;
+    font-size: 15px;
+}
+
+#mode-switch .btn.active {
+    box-shadow: none;
+}
+
+/* Play mode ("화면에서 풀기"). Tighter spacing above the board, so the pad fits on a phone screen. */
+.mode-play .container {
+    padding-top: 8px !important;
+}
+
+.mode-play h1 {
+    margin-bottom: 8px !important;
+}
+
+.mode-play .board-container {
+    /* Lets the pencil marks size themselves to the board where cq units are supported. */
+    container-type: inline-size;
+    margin: 12px auto 4px;
+}
+
+.mode-play #sudoku-board td {
+    position: relative;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+
+#sudoku-board .entry {
+    color: #0056b3;
+}
+
+/* Later rules win: related < same digit < clash < selected. */
+#sudoku-board .related {
+    background-color: #e9eef5;
+}
+
+#sudoku-board .same-digit {
+    background-color: #cfe0f6;
+}
+
+#sudoku-board .conflict {
+    color: #c62828;
+    background-color: #fbe0e0;
+}
+
+#sudoku-board .selected {
+    background-color: #a8c8f0;
+}
+
+/* Answer view in play mode: cells where the player's digit was wrong. */
+#sudoku-board .wrong {
+    background-color: #fbe0e0;
+}
+
+#sudoku-board .notes {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    align-items: center;
+    justify-items: center;
+    color: #555;
+    font-size: clamp(8px, 2.6vw, 12px);
+    font-size: 3cqw;
+    font-weight: 400;
+    line-height: 1;
+}
+
+#play-controls {
+    max-width: 500px;
+    margin: 0 auto;
+}
+
+.pad-row {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.pad-row:first-child {
+    margin-top: 0;
+}
+
+.pad-row.pad-actions {
+    grid-template-columns: 1fr 1fr;
+}
+
+#play-controls .btn {
+    min-height: 46px;
+    padding: 4px 0;
+    font-size: 17px;
+    color: #212529;
+    background-color: #fff;
+    border: 1px solid #adb5bd;
+    touch-action: manipulation;
+}
+
+#play-controls .pad-digit {
+    font-size: clamp(22px, 6.5vw, 28px);
+    font-weight: 500;
+    line-height: 1;
+}
+
+#play-controls .pad-digit.done {
+    opacity: 0.35;
+}
+
+/* No sticky hover or focus ring after a tap on touch screens. */
+@media (hover: hover) {
+    #play-controls .btn:hover {
+        background-color: #f1f3f5;
+    }
+}
+
+#play-controls .btn:focus:not(:focus-visible) {
+    box-shadow: none;
+}
+
+#play-controls .btn:active {
+    background-color: #dee2e6;
+}
+
+#play-controls .btn.active {
+    color: #fff;
+    background-color: #343a40;
+    border-color: #343a40;
+    box-shadow: none;
+}
