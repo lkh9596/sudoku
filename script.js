@@ -334,7 +334,7 @@ let mode = 'paper';
 // Selection, undo history, and check marks reset on reload.
 let selected = -1;
 let history = [];
-// For each cell, a bitmask of the digits that 틀린 곳 확인 found wrong there.
+// Per-cell bitmasks of checked wrong digits. A new game or wipe starts with empty masks.
 let wrongMarks = new Uint16Array(81);
 
 function isValidGame(game) {
@@ -417,7 +417,11 @@ function isSolved() {
     return ROW.every((r, i) => cellValue(i) === currentGame.solution[r][COL[i]]);
 }
 
-// In on-screen play, a mark shows while the cell holds a digit that an earlier check found wrong there.
+function hasEntries() {
+    return currentGame !== null && currentGame.entries.some(row => row.some(Boolean));
+}
+
+// Show a frame when the cell's current digit matches a recorded check result.
 function isMarked(i) {
     const entry = currentGame.entries[ROW[i]][COL[i]];
     return entry !== 0 && (wrongMarks[i] & (1 << (entry - 1))) !== 0;
@@ -544,6 +548,7 @@ function renderControls(play, hasWrongEntries) {
         }
         document.getElementById('erase').disabled = locked;
         document.getElementById('check').disabled = locked;
+        document.getElementById('clear').disabled = locked || !hasEntries();
         document.getElementById('undo').disabled = locked || history.length === 0;
     }
     showStatus(statusText(play, hasWrongEntries));
@@ -559,8 +564,8 @@ function canPlay() {
     return mode === 'play' && !generating && currentGame !== null && !currentGame.showingAnswer;
 }
 
-function recordHistory() {
-    history.push({ entries: copyGrid(currentGame.entries), selected });
+function recordHistory(marks) {
+    history.push({ entries: copyGrid(currentGame.entries), selected, wrongMarks: marks });
     if (history.length > MAX_HISTORY) history.shift();
 }
 
@@ -592,6 +597,17 @@ function undo() {
     const previous = history.pop();
     currentGame.entries = previous.entries;
     selected = previous.selected;
+    if (previous.wrongMarks) wrongMarks = previous.wrongMarks;
+    commit();
+}
+
+function clearEntries() {
+    if (!canPlay() || isSolved() || !hasEntries()) return;
+    if (!confirm('입력한 숫자를 모두 지우시겠습니까?')) return;
+    // Keep the old marks with the wipe's undo entry. Later checks update a new array.
+    recordHistory(wrongMarks);
+    wrongMarks = new Uint16Array(81);
+    currentGame.entries = emptyGrid();
     commit();
 }
 
@@ -688,7 +704,8 @@ function buildPlayControls() {
     }
     pad.appendChild(createButton('erase', '지우기', 'btn', () => setSelectedDigit(0)));
     pad.appendChild(createButton('undo', '되돌리기', 'btn', undo));
-    pad.appendChild(createButton('check', '틀린 곳 확인', 'btn pad-check', checkEntries));
+    pad.appendChild(createButton('check', '틀린 곳 확인', 'btn pad-action', checkEntries));
+    pad.appendChild(createButton('clear', '모두 지우기', 'btn pad-action', clearEntries));
     document.getElementById('generation-status').after(pad);
 
     // Restore the board status before the tapped button can show a new hint.
@@ -729,8 +746,7 @@ document.addEventListener('DOMContentLoaded', () => {
         button.setAttribute('aria-pressed', 'false');
         button.addEventListener('click', () => {
             if (generating) return;
-            const hasEntries = currentGame?.entries.some(row => row.some(Boolean));
-            const message = hasEntries
+            const message = hasEntries()
                 ? '새 게임을 시작하면 지금까지 입력한 숫자가 모두 지워집니다. 새 게임을 시작하시겠습니까?'
                 : '새 게임을 시작하시겠습니까?';
             if (confirm(message)) initSudoku(id);

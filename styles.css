@@ -176,12 +176,13 @@ h1 {
 }
 
 /* The answer view hides the pad and reserves its original two rows to match the layout
-   before 틀린 곳 확인 was added. Remove the check row from the grid to keep that height. */
+   before 틀린 곳 확인 was added. Remove the third row (틀린 곳 확인 and 모두 지우기)
+   from the grid to keep that height. */
 #play-controls.answer-view {
     visibility: hidden;
 }
 
-#play-controls.answer-view .pad-check {
+#play-controls.answer-view .pad-action {
     display: none;
 }
 
@@ -203,8 +204,9 @@ h1 {
     line-height: 1;
 }
 
-#play-controls .pad-check {
-    grid-column: span 12;
+/* 틀린 곳 확인 and 모두 지우기 share the third row. */
+#play-controls .pad-action {
+    grid-column: span 6;
 }
 
 #play-controls .pad-digit.done {
