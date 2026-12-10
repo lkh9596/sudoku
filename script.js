@@ -544,6 +544,7 @@ function renderControls(play, hasWrongEntries) {
         }
         document.getElementById('erase').disabled = locked;
         document.getElementById('check').disabled = locked;
+        document.getElementById('hint').disabled = locked;
         document.getElementById('clear').disabled = locked || !hasEntries();
         document.getElementById('undo').disabled = locked || history.length === 0;
     }
@@ -554,6 +555,7 @@ function render() {
     const play = mode === 'play' && currentGame && !currentGame.showingAnswer ? playState() : null;
     const hasWrongEntries = currentGame && renderBoard(play);
     renderControls(play, hasWrongEntries);
+    return play;
 }
 
 function canPlay() {
@@ -567,21 +569,26 @@ function recordHistory(marks) {
 
 function commit() {
     saveGame();
-    render();
+    return render();
+}
+
+function canEditSelectedCell() {
+    if (!canPlay() || isSolved()) return false;
+    if (selected < 0) {
+        showStatus('먼저 칸을 선택하세요.');
+        return false;
+    }
+    if (currentGame.puzzle[ROW[selected]][COL[selected]]) {
+        showStatus('처음부터 주어진 숫자는 바꿀 수 없습니다.');
+        return false;
+    }
+    return true;
 }
 
 function setSelectedDigit(value) {
-    if (!canPlay() || isSolved()) return;
-    if (selected < 0) {
-        showStatus('먼저 칸을 선택하세요.');
-        return;
-    }
+    if (!canEditSelectedCell()) return;
     const r = ROW[selected];
     const c = COL[selected];
-    if (currentGame.puzzle[r][c]) {
-        showStatus('처음부터 주어진 숫자는 바꿀 수 없습니다.');
-        return;
-    }
     if (currentGame.entries[r][c] === value) return;
     recordHistory();
     currentGame.entries[r][c] = value;
@@ -607,7 +614,28 @@ function clearEntries() {
     commit();
 }
 
-// Record each wrong cell and digit pair when the player taps 틀린 곳 확인. The check examines only player entries.
+// 힌트 records an undo step before writing the solution digit. One 되돌리기 takes it back
+// while it is the most recent edit, before a reload, and while the board is unsolved.
+// 지우기 and 모두 지우기 can erase the hinted digit while the board is unsolved.
+function giveHint() {
+    if (!canEditSelectedCell()) return;
+    const r = ROW[selected];
+    const c = COL[selected];
+    const answer = currentGame.solution[r][c];
+    if (currentGame.entries[r][c] === answer) {
+        showStatus('이 칸의 숫자는 이미 맞습니다.');
+        return;
+    }
+    recordHistory();
+    currentGame.entries[r][c] = answer;
+    const play = commit();
+    if (play.conflicts.has(selected)) {
+        showStatus('힌트로 넣은 숫자는 맞습니다. 겹치는 다른 빨간색 숫자를 확인해 주세요.');
+    }
+}
+
+// Record each wrong cell and digit pair when the player taps 틀린 곳 확인.
+// The check examines every non-clue entry, typed or hinted.
 function checkEntries() {
     if (!canPlay() || isSolved()) return;
     let found = false;
@@ -699,7 +727,8 @@ function rememberChooserTap(event) {
     const cancelBounds = event.currentTarget.id === 'new-game-cancel'
         ? event.currentTarget.getBoundingClientRect()
         : null;
-    chooserTap = { time: event.timeStamp, x: event.clientX, y: event.clientY, cancelBounds };
+    const duration = event.currentTarget.id === 'new-game-dialog' ? 600 : 300;
+    chooserTap = { time: event.timeStamp, x: event.clientX, y: event.clientY, cancelBounds, duration };
 }
 
 function openChooser(event) {
@@ -766,16 +795,17 @@ function buildNewGame() {
         if (event.target === dialog) closeChooser(event);
     });
     // A pointer close via 취소 guards its former button area for 600 ms.
-    // Other pointer transitions guard within 24 px of the tap for 300 ms.
-    // Keyboard clicks pass through either guard.
+    // A pointer close on the dimmed area guards within 24 px of the tap for 600 ms.
+    // Opening the chooser or picking a level guards within 24 px for 300 ms.
+    // Keyboard clicks pass through the guard.
     document.addEventListener('click', event => {
         if (event.detail === 0 || !chooserTap) return;
-        const { time, x, y, cancelBounds } = chooserTap;
+        const { time, x, y, cancelBounds, duration } = chooserTap;
         const elapsed = event.timeStamp - time;
         if (cancelBounds) {
             if (elapsed > 600 || event.clientX < cancelBounds.left || event.clientX > cancelBounds.right ||
                 event.clientY < cancelBounds.top || event.clientY > cancelBounds.bottom) return;
-        } else if (elapsed >= 300 || Math.hypot(event.clientX - x, event.clientY - y) > 24) {
+        } else if (elapsed >= duration || Math.hypot(event.clientX - x, event.clientY - y) > 24) {
             return;
         }
         event.preventDefault();
@@ -812,10 +842,11 @@ function buildPlayControls() {
     pad.appendChild(createButton('erase', '지우기', 'btn', () => setSelectedDigit(0)));
     pad.appendChild(createButton('undo', '되돌리기', 'btn', undo));
     pad.appendChild(createButton('check', '틀린 곳 확인', 'btn pad-action', checkEntries));
+    pad.appendChild(createButton('hint', '힌트', 'btn pad-action', giveHint));
     pad.appendChild(createButton('clear', '모두 지우기', 'btn pad-action', clearEntries));
     document.getElementById('generation-status').after(pad);
 
-    // Restore the board status before the tapped button can show a new hint.
+    // Restore the board status before the tapped button can show a new status message.
     pad.addEventListener('click', () => {
         if (canPlay()) showStatus(statusText(playState()));
     }, true);
